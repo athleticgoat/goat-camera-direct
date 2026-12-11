@@ -6,7 +6,9 @@ const status = text => { $('status').textContent = text; };
 const MAX_BYTES = 64_000_000;
 const CHUNK_BYTES = 16_384;
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const offerCode = new URLSearchParams(location.hash.slice(1)).get('o');
+const invitation = new URLSearchParams(location.hash.slice(1));
+const offerCode = invitation.get('o');
+const audioRequested = invitation.get('audio') === '1';
 if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 window.addEventListener('hashchange', () => {
   // Safari peut réutiliser l’onglet lorsqu’on scanne une nouvelle invitation.
@@ -114,20 +116,23 @@ function stopCamera() {
   if (wakeLock && !wakeLock.released) void wakeLock.release();
 }
 
-async function pair() {
+async function pair(withAudio) {
   $('enable').disabled = true;
-  status('Ouverture de la caméra…');
+  $('silent').disabled = true;
+  status(withAudio ? 'Ouverture de la caméra et du micro…' : 'Ouverture de la caméra…');
   try {
     if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection || !window.MediaRecorder ||
         !window.CompressionStream || !window.DecompressionStream) {
       throw new Error('Ouvre le lien dans une version récente de Safari.');
     }
-    recordingType = ['video/mp4;codecs="avc1.4D002A"', 'video/mp4;codecs="avc1"', 'video/mp4']
-      .find(type => MediaRecorder.isTypeSupported(type));
+    const types = withAudio
+      ? ['video/mp4;codecs="avc1.4D002A,mp4a.40.2"', 'video/mp4']
+      : ['video/mp4;codecs="avc1.4D002A"', 'video/mp4;codecs="avc1"', 'video/mp4'];
+    recordingType = types.find(type => MediaRecorder.isTypeSupported(type));
     if (!recordingType) throw new Error('Ce navigateur ne peut pas filmer en MP4. Essaie avec Safari à jour.');
     const offer = await decodeOffer();
     stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
+      audio: withAudio ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60, max: 60 } }
     });
     $('viewfinder').srcObject = stream;
@@ -172,6 +177,7 @@ async function pair() {
     qr.make();
     $('code').src = qr.createDataURL(6, 24);
     show('enable', false);
+    show('silent', false);
     show('reply', true);
     status('Scanne maintenant le QR de retour avec ton iPhone.');
   } catch (error) {
@@ -180,7 +186,10 @@ async function pair() {
     channel = undefined;
     stopCamera();
     $('enable').disabled = false;
-    status(error.name === 'NotAllowedError' ? 'Autorise l’accès à la caméra dans Safari, puis réessaie.' :
+    $('silent').disabled = false;
+    status(error.name === 'NotAllowedError' ? (withAudio
+      ? 'Autorise la caméra et le micro, ou continue sans micro pour le calage manuel.'
+      : 'Autorise l’accès à la caméra dans Safari, puis réessaie.') :
       error.name === 'NotReadableError' ? 'La caméra est occupée. Ferme l’autre app caméra, puis réessaie.' :
       error.message || 'Impossible d’ouvrir la caméra.');
   }
@@ -264,8 +273,15 @@ async function sendMovie(movie) {
 
 if (offerCode) {
   show('enable', true);
-  status('Autorise la caméra pour préparer le QR de retour.');
-  $('enable').addEventListener('click', pair);
+  if (audioRequested) {
+    $('enable').textContent = 'Autoriser la caméra et le micro';
+    show('silent', true);
+    status('Le son du clip permet de retrouver les deux claps. Il reste dans la vidéo.');
+  } else {
+    status('Autorise la caméra pour préparer le QR de retour.');
+  }
+  $('enable').addEventListener('click', () => pair(audioRequested));
+  $('silent').addEventListener('click', () => pair(false));
 }
 $('copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(replyCode); status('Code de retour copié.'); }
