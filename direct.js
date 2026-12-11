@@ -8,6 +8,10 @@ const CHUNK_BYTES = 16_384;
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const offerCode = new URLSearchParams(location.hash.slice(1)).get('o');
 if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+window.addEventListener('hashchange', () => {
+  // Safari peut réutiliser l’onglet lorsqu’on scanne une nouvelle invitation.
+  if (new URLSearchParams(location.hash.slice(1)).has('o')) location.reload();
+});
 
 let stream;
 let peer;
